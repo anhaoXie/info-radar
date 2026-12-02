@@ -44,13 +44,30 @@ def _register(name: str, value: str) -> None:
         _LOADED_SECRETS.append(value)
 
 
+def _read_env_text(path: Path) -> str:
+    """宽容读取 .env：中文 Windows 的记事本默认把它存成 GBK。
+
+    配置层（config.read_text_smart）已经为「用户手改的文件」做过这件事，
+    但 .env 同样是用户手改的 —— status.py 还明确提示「用记事本打开 .env」。
+    密钥层不兜编码的话，照提示改完、存成 GBK，下一次启动会直接崩在
+    UnicodeDecodeError，而报错里完全看不出是编码问题。
+    """
+    raw = path.read_bytes()
+    for encoding in ("utf-8-sig", "gbk"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
 def _parse_env_file(path: Path) -> dict[str, str]:
     """极简 .env 解析：KEY=VALUE，忽略空行与 # 注释，去掉成对引号与行内注释。"""
     out: dict[str, str] = {}
     if not path.exists():
         return out
-    for raw in path.read_text(encoding="utf-8-sig").splitlines():
-        line = raw.strip()
+    for raw_line in _read_env_text(path).splitlines():
+        line = raw_line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, _, value = line.partition("=")

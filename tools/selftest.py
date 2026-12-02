@@ -122,6 +122,18 @@ def main() -> int:
     check("export KEY=VALUE 也能读",
           _parsed.get("EXPORTED") == "plain", f"实际 {_parsed.get('EXPORTED')!r}")
 
+    # 中文 Windows 记事本默认把 .env 存成 GBK；status.py 又明确提示用户
+    # 「用记事本打开 .env」。密钥层如果不兜编码，用户照做之后一启动就崩。
+    with tempfile.TemporaryDirectory() as _gbk_tmp:
+        _gbk_path = Path(_gbk_tmp) / ".env"
+        _gbk_path.write_bytes(
+            "# 中文注释\r\nZHIPU_API_KEY=sk-abcdef1234567890\r\n".encode("gbk"))
+        _gbk_parsed = _parse_env_file(_gbk_path)
+
+    check("GBK 编码的 .env 也能读（记事本默认存 GBK）",
+          _gbk_parsed.get("ZHIPU_API_KEY") == "sk-abcdef1234567890",
+          f"实际 {_gbk_parsed.get('ZHIPU_API_KEY')!r}")
+
     # ---------------------------------------------------------- ⓞ 解析
     print("\n[ⓞ 任务层 · 输出解析]")
 
