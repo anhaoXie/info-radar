@@ -519,12 +519,27 @@ def main() -> int:
             # 空内容分两种，解法完全不同。混在一起报，用户会去怀疑提示词和模型，
             # 而真正该做的是把 max_tokens 调大。
             print("\n[② 模型层 · 模型返回空内容时]")
+            # 截断的空回答仍是一次真实计费的调用：账本和预算必须先记上这笔钱。
+            _calls_before, _cost_before = budget.calls, budget.cost
+            _rows_before = len(ledger.read_today())
             truncated = expect_raises(
                 "被 max_tokens 截断（推理模型常见）时，明说该调 max_tokens",
                 FatalLLMError,
                 lambda: client.chat([{"role": "user", "content": "TRIGGER_EMPTY_LENGTH"}]),
                 contains="max_tokens",
             )
+            check("截断的空回答也算一次调用（预算 calls +1）",
+                  budget.calls == _calls_before + 1,
+                  f"{_calls_before} → {budget.calls}")
+            check("截断的空回答的花费记进预算（100×1/M + 1200×2/M = 0.0025）",
+                  abs((budget.cost - _cost_before) - 0.0025) < 1e-9,
+                  f"实际增加 {budget.cost - _cost_before}")
+            _new_rows = ledger.read_today()[_rows_before:]
+            check("截断的空回答也写进账本（含 completion_tokens 与成本）",
+                  len(_new_rows) == 1
+                  and _new_rows[0].get("completion_tokens") == 1200
+                  and abs(float(_new_rows[0].get("cost_cny") or 0) - 0.0025) < 1e-9,
+                  f"实际 {_new_rows}")
             check("截断时的提示指出它把额度花在了思考上",
                   "思考" in str(truncated or ""), f"实际 {str(truncated or '')[:120]}")
             check("截断时的提示给出具体的修改位置",

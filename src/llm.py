@@ -320,14 +320,36 @@ class LLMClient:
         purpose: str,
         json_mode_dropped: bool = False,
     ) -> LLMResult:
-        text = self._extract_text(data)
         usage = data.get("usage") or {}
         p_tok = int(usage.get("prompt_tokens") or 0)
         c_tok = int(usage.get("completion_tokens") or 0)
         t_tok = int(usage.get("total_tokens") or (p_tok + c_tok))
         cost, known = self._cost(p_tok, c_tok)
+        request_id = str(data.get("id") or "")
 
-        result = LLMResult(
+        # 先记账，再解析正文：HTTP 200 并且带回 usage，就说明这次调用已经计费。
+        # 推理模型把 max_tokens 花在思考上时正文为空，_extract_text 会抛
+        # FatalLLMError；旧顺序是先解析、后记账，于是这类「失败的调用」从不进
+        # 账本、也不占预算 —— 闸门看到的今日花费比真实值低。
+        self.budget.commit(cost=cost, tokens=t_tok)
+        self.ledger.record(
+            "llm_call",
+            purpose=purpose,
+            provider=self.provider_name,
+            model=model,
+            prompt_tokens=p_tok,
+            completion_tokens=c_tok,
+            total_tokens=t_tok,
+            latency_ms=latency_ms,
+            cost_cny=cost,
+            cost_known=known,
+            attempts=attempt,
+            request_id=request_id,
+            json_mode_dropped=json_mode_dropped,
+        )
+
+        text = self._extract_text(data)
+        return LLMResult(
             text=text,
             provider=self.provider_name,
             model=model,
@@ -338,13 +360,9 @@ class LLMClient:
             cost_cny=cost,
             cost_known=known,
             attempts=attempt,
-            request_id=str(data.get("id") or ""),
+            request_id=request_id,
             json_mode_dropped=json_mode_dropped,
         )
-
-        self.budget.commit(cost=cost, tokens=t_tok)
-        self.ledger.record("llm_call", purpose=purpose, **result.as_ledger_fields())
-        return result
 
     @staticmethod
     def _extract_text(data: dict) -> str:
